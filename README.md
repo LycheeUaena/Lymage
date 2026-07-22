@@ -49,7 +49,6 @@ Lymage-Setup-1.0.0-win-x64.exe
 
 - 数据库、缓存与配置默认保存在 `%USERPROFILE%\.albumvault`。
 - 图片识别、索引和预览均在运行 Lymage 的设备上完成。
-- Lymage 不提供 115 等网盘的账号登录，也不直接调用其云 API；它只读取用户已经挂载到 Windows 的文件路径。
 - 本地删除通常进入 Windows 回收站；明确识别的 CloudDrive 挂载路径可直接删除，并由存储提供方处理其回收站策略。
 - 局域网传输目前是本地 HTTP。请只在可信网络使用，不要直接暴露到公网。
 
