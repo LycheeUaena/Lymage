@@ -1,0 +1,36 @@
+{
+  "name": "@albumvault/db",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run src",
+    "generate": "drizzle-kit generate --config=./drizzle.config.ts"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./schema": {
+      "import": "./dist/schema/index.js",
+      "types": "./dist/schema/index.d.ts"
+    }
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.0",
+    "drizzle-orm": "^0.38.0",
+    "@albumvault/config": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.0.0",
+    "drizzle-kit": "^0.30.0",
+    "vitest": "^3.0.0"
+  }
+}

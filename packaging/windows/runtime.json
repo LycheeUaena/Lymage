@@ -1,0 +1,10 @@
+{
+  "nodeVersion": "22.22.1",
+  "architecture": "x64",
+  "ffmpeg": {
+    "provider": "BtbN/FFmpeg-Builds",
+    "assetId": 484749408,
+    "assetName": "ffmpeg-master-latest-win64-lgpl-shared.zip",
+    "sha256": "d731084f01f681f7ae72e2ba20db34b82c8a631bd36859aec2032effcf21d08f"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "albumvault",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@8.11.0",
+  "description": "Lymage - 本地优先的私有影像库",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": {
+    "dev": "pnpm --filter @albumvault/config build && pnpm --filter @albumvault/contracts build && pnpm --filter @albumvault/db build && pnpm -r --parallel dev",
+    "dev:up": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 start",
+    "dev:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 restart",
+    "dev:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 stop",
+    "dev:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 status",
+    "build": "pnpm -r build",
+    "dist:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "typecheck": "pnpm --filter @albumvault/config build && pnpm --filter @albumvault/contracts build && pnpm --filter @albumvault/db build && pnpm -r typecheck",
+    "lint": "eslint . --ext .ts",
+    "format": "prettier --check \"**/*.{ts,json,yaml,md}\"",
+    "format:fix": "prettier --write \"**/*.{ts,json,yaml,md}\"",
+    "openapi:generate": "pnpm --filter @albumvault/server openapi:generate",
+    "openapi:check": "pnpm --filter @albumvault/server openapi:check",
+    "test": "pnpm --filter @albumvault/config build && pnpm --filter @albumvault/contracts build && pnpm --filter @albumvault/db build && vitest run",
+    "test:phase-c": "pnpm --filter @albumvault/contracts build && vitest run --config vitest.phase-c.config.ts --no-file-parallelism --maxWorkers=1",
+    "test:watch": "vitest"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.7.0",
+    "prettier": "^3.9.5",
+    "typescript-eslint": "^8.64.0",
+    "vitest": "^3.0.0"
+  }
+}

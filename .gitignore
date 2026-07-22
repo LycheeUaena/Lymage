@@ -1,0 +1,21 @@
+node_modules
+.pnpm-store
+dist
+data
+*.db
+*.db-wal
+*.db-shm
+*.log
+cache
+tmp
+.tmp/
+.corepack/
+release/
+
+# Local assistant/session state and private release evidence
+.claude/settings.local.json
+.history/
+docs/codex会话记录.md
+QQ截图*.png
+*.private.*
+*.obj

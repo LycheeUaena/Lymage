@@ -1,0 +1,10 @@
+node_modules
+.pnpm-store
+dist
+data
+.tmp
+.claude
+.history
+docs
+drizzle/migrations/meta
+pnpm-lock.yaml
