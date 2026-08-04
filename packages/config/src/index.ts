@@ -71,4 +71,4 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   };
 }
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';

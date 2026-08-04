@@ -31,7 +31,7 @@ describe('GET /health', () => {
     expect(response.statusCode).toBe(200);
     const body: Record<string, unknown> = response.json();
     expect(body).toHaveProperty('status', 'ok');
-    expect(body).toHaveProperty('version', '1.0.0');
+    expect(body).toHaveProperty('version', '1.0.1');
     expect(body).toHaveProperty('requestId');
     expect(typeof body.requestId).toBe('string');
   });

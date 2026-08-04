@@ -32,7 +32,7 @@
 首个正式版发布后，可从 GitHub 仓库的 **Releases** 页面下载：
 
 ```text
-Lymage-Setup-1.0.0-win-x64.exe
+Lymage-Setup-1.0.1-win-x64.exe
 ```
 
 支持 Windows 10/11 x64。安装包自带固定版本的 Node.js 与 LGPL 版 FFmpeg/FFprobe，不要求用户另行安装 Node、.NET 或浏览器内核。首个版本在未取得代码签名证书前会是未签名安装包，请仅从本仓库的官方 Releases 下载，并核对发布页提供的 SHA-256。
@@ -122,7 +122,7 @@ Lymage is local-first and lightweight: indexing, face-aware covers, thumbnails, 
 
 ### Install
 
-Download `Lymage-Setup-1.0.0-win-x64.exe` from the official GitHub Releases page once v1.0.0 is published. Until the installer is code-signed, verify its SHA-256 against the release notes and download only from this repository.
+Download `Lymage-Setup-1.0.1-win-x64.exe` from the official GitHub Releases page once v1.0.1 is published. Until the installer is code-signed, verify its SHA-256 against the release notes and download only from this repository.
 
 ### Develop
 

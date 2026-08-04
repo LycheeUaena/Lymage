@@ -20,13 +20,15 @@ Assert-WorkspacePath $releaseRoot
 if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
 if (Test-Path -LiteralPath $nativeBuild) { Remove-Item -LiteralPath $nativeBuild -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stageRoot, $nativeBuild | Out-Null
+$payloadRoot = Join-Path $stageRoot 'current'
+New-Item -ItemType Directory -Force -Path $payloadRoot | Out-Null
 
 Push-Location $workspace
 try {
   & pnpm build
   if ($LASTEXITCODE -ne 0) { throw 'pnpm build failed' }
 
-  $appRoot = Join-Path $stageRoot 'app'
+  $appRoot = Join-Path $payloadRoot 'app'
   New-Item -ItemType Directory -Force -Path $appRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $workspace 'package.json') -Destination $appRoot
   Copy-Item -LiteralPath (Join-Path $workspace 'pnpm-lock.yaml') -Destination $appRoot
@@ -59,11 +61,21 @@ try {
     }
   }
 
-  Copy-Item -LiteralPath (Join-Path $workspace 'apps\web\dist') -Destination (Join-Path $stageRoot 'web') -Recurse
-  Copy-Item -LiteralPath (Join-Path $workspace 'drizzle\migrations') -Destination (Join-Path $stageRoot 'migrations') -Recurse
+  # pnpm intentionally does not materialize private workspace packages in the
+  # staged root's node_modules. Copy the compiled packages as real directories
+  # so the portable ZIP does not depend on workspace links surviving extraction.
+  $workspaceScope = Join-Path (Join-Path $appRoot 'node_modules') '@albumvault'
+  New-Item -ItemType Directory -Force -Path $workspaceScope | Out-Null
+  foreach ($workspacePackage in @('config', 'contracts', 'db')) {
+    Copy-Item -LiteralPath (Join-Path (Join-Path $appRoot 'packages') $workspacePackage) `
+      -Destination (Join-Path $workspaceScope $workspacePackage) -Recurse -Force
+  }
+
+  Copy-Item -LiteralPath (Join-Path $workspace 'apps\web\dist') -Destination (Join-Path $payloadRoot 'web') -Recurse
+  Copy-Item -LiteralPath (Join-Path $workspace 'drizzle\migrations') -Destination (Join-Path $payloadRoot 'migrations') -Recurse
   Copy-Item -LiteralPath (Join-Path $workspace 'apps\server\models') -Destination (Join-Path $appRoot 'apps\server\models') -Recurse
 
-  $runtimeRoot = Join-Path $stageRoot 'runtime'
+  $runtimeRoot = Join-Path $payloadRoot 'runtime'
   New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
   $archiveName = "node-v$nodeVersion-win-x64.zip"
   $downloadRoot = Join-Path $workspace '.tmp\runtime'
@@ -87,6 +99,15 @@ try {
   Copy-Item -LiteralPath (Join-Path $extractRoot 'node.exe') -Destination $runtimeRoot
   Copy-Item -LiteralPath (Join-Path $extractRoot 'LICENSE') -Destination (Join-Path $runtimeRoot 'NODE-LICENSE.txt')
 
+  Push-Location $appRoot
+  try {
+    & (Join-Path $runtimeRoot 'node.exe') --input-type=module -e 'await import(process.argv[1]); await import(process.argv[2]); await import(process.argv[3]);' `
+      '@albumvault/config' '@albumvault/contracts' '@albumvault/db'
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged workspace dependency validation failed' }
+  } finally {
+    Pop-Location
+  }
+
   # Keep the media runtime separate from application dependencies. The pinned BtbN
   # lgpl-shared asset omits GPL-only codecs and keeps the LGPL libraries replaceable.
   $ffmpeg = $runtimeConfig.ffmpeg
@@ -108,7 +129,7 @@ try {
   if (-not $ffmpegExe -or -not $ffprobeExe -or $ffmpegExe.DirectoryName -ne $ffprobeExe.DirectoryName) {
     throw 'Expected FFmpeg and FFprobe in the same extracted directory'
   }
-  $mediaToolsRoot = Join-Path $stageRoot 'media-tools'
+  $mediaToolsRoot = Join-Path $payloadRoot 'media-tools'
   New-Item -ItemType Directory -Force -Path $mediaToolsRoot | Out-Null
   Get-ChildItem -LiteralPath $ffmpegExe.DirectoryName -Force | Copy-Item -Destination $mediaToolsRoot -Recurse -Force
   $ffmpegLicense = Get-ChildItem -LiteralPath $ffmpegExtractRoot -Recurse -File -Filter 'LICENSE.txt' | Select-Object -First 1
@@ -119,8 +140,8 @@ try {
     throw 'Refusing to package an FFmpeg build containing GPL or nonfree components'
   }
   Set-Content -LiteralPath (Join-Path $mediaToolsRoot 'BUILD-INFO.txt') -Value $ffmpegVersion -Encoding utf8
-  Copy-Item -LiteralPath (Join-Path $workspace 'THIRD_PARTY_NOTICES.md') -Destination $stageRoot
-  Copy-Item -LiteralPath (Join-Path $workspace 'LICENSE') -Destination $stageRoot
+  Copy-Item -LiteralPath (Join-Path $workspace 'THIRD_PARTY_NOTICES.md') -Destination $payloadRoot
+  Copy-Item -LiteralPath (Join-Path $workspace 'LICENSE') -Destination $payloadRoot
 
   $cmake = Get-Command cmake -ErrorAction SilentlyContinue
   if ($cmake) {
@@ -129,6 +150,7 @@ try {
     & $cmake.Source --build $nativeBuild --config Release
     if ($LASTEXITCODE -ne 0) { throw 'Native launcher build failed' }
     Copy-Item -LiteralPath (Join-Path $nativeBuild 'Release\Lymage.exe') -Destination $stageRoot
+    Copy-Item -LiteralPath (Join-Path $nativeBuild 'Release\LymageUpdater.exe') -Destination $stageRoot
   } else {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere)) { throw 'CMake or Visual Studio C++ Build Tools is required' }
@@ -154,6 +176,12 @@ try {
       (Join-Path $workspace 'native\windows\launcher.cpp') /link /SUBSYSTEM:WINDOWS /OUT:$launcherOutput shell32.lib user32.lib
     if ($LASTEXITCODE -ne 0) { throw 'Native launcher build failed' }
     Copy-Item -LiteralPath $launcherOutput -Destination $stageRoot
+    $updaterOutput = Join-Path $nativeBuild 'LymageUpdater.exe'
+    $updaterObject = Join-Path $nativeBuild 'updater.obj'
+    & $compiler /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /Fo:$updaterObject `
+      (Join-Path $workspace 'native\windows\updater.cpp') /link /SUBSYSTEM:WINDOWS /OUT:$updaterOutput shell32.lib user32.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Native updater build failed' }
+    Copy-Item -LiteralPath $updaterOutput -Destination $stageRoot
   }
 
   $manifest = @{
@@ -162,7 +190,8 @@ try {
     architecture = 'x64'
     builtAt = (Get-Date).ToUniversalTime().ToString('o')
   } | ConvertTo-Json
-  Set-Content -LiteralPath (Join-Path $stageRoot 'build-manifest.json') -Value $manifest -Encoding utf8
+  Set-Content -LiteralPath (Join-Path $payloadRoot 'build-manifest.json') -Value $manifest -Encoding utf8
+  Copy-Item -LiteralPath (Join-Path $workspace 'packaging\windows\update-config.json') -Destination (Join-Path $stageRoot 'update-config.json')
 
   $makeNsis = Get-Command makensis -ErrorAction SilentlyContinue
   if (-not $makeNsis) {
@@ -170,8 +199,14 @@ try {
     if (Test-Path -LiteralPath $commonNsis) { $makeNsis = Get-Item -LiteralPath $commonNsis }
   }
   if (-not $makeNsis) { throw 'NSIS makensis was not found' }
+  $portablePackage = Join-Path $releaseRoot ("Lymage-Portable-" + [string]$rootPackage.version + "-win-x64.zip")
+  if (Test-Path -LiteralPath $portablePackage) { Remove-Item -LiteralPath $portablePackage -Force }
+  Compress-Archive -Path (Join-Path $stageRoot '*') -DestinationPath $portablePackage -CompressionLevel Optimal
   & $makeNsis.FullName "/DSTAGE_DIR=$stageRoot" "/DOUTPUT_DIR=$releaseRoot" "/DAPP_VERSION=$($rootPackage.version)" (Join-Path $workspace 'packaging\windows\installer.nsi')
   if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed' }
+  $setupPackage = Join-Path $releaseRoot ("Lymage-Setup-" + [string]$rootPackage.version + "-win-x64.exe")
+  $checksums = Get-FileHash -Algorithm SHA256 -LiteralPath $setupPackage, $portablePackage | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)" }
+  Set-Content -LiteralPath (Join-Path $releaseRoot 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
 } finally {
   Pop-Location
 }

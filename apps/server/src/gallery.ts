@@ -6,6 +6,7 @@ import {
   type AlbumListItem,
   type AlbumDetail,
   type AlbumImageItem,
+  type MediaPage,
   type MediaItem,
   decodeCursor,
   encodeCursor,
@@ -37,6 +38,12 @@ export interface AlbumImagesOptions {
 export interface AlbumImagesResult {
   items: AlbumImageItem[];
   nextCursor: string | null;
+}
+
+export interface FavoriteMediaOptions {
+  cursor?: string;
+  limit: number;
+  folderId?: number;
 }
 
 export interface ImageMeta {
@@ -144,10 +151,19 @@ export class InvalidCursorError extends GalleryError {
 
 // ── Service ─────────────────────────────────────────────────────
 
+export class FavoriteUnsupportedMediaError extends GalleryError {
+  constructor(id: number) {
+    super(`Media ${String(id)} is not an image and cannot be favorited`, ERROR_CODES.VALIDATION_ERROR, 400);
+    this.name = 'FavoriteUnsupportedMediaError';
+  }
+}
+
 export interface GalleryService {
   listAlbums(options: AlbumListOptions): Promise<AlbumListResult>;
   getAlbum(id: number): Promise<AlbumDetail>;
   getAlbumImages(albumId: number, options: AlbumImagesOptions): Promise<AlbumImagesResult>;
+  listFavoriteMedia(options: FavoriteMediaOptions): Promise<MediaPage>;
+  setMediaFavorite(id: number, isFavorite: boolean): Promise<MediaItem>;
   getMediaMeta(id: number): Promise<MediaItem>;
   getMediaForReading(id: number): Promise<MediaFileInfo>;
   openMediaForStreaming(id: number): Promise<MediaStreamInfo>;
@@ -194,6 +210,7 @@ export function createGalleryService(
       format: row.format,
       status: row.status,
       sortKey: row.sortKey,
+      isFavorite: row.isFavorite === 1,
       ...trashCapabilityDto(trashCapability),
     };
   }
@@ -476,6 +493,64 @@ export function createGalleryService(
       }
 
       return { items: rows, nextCursor };
+    },
+
+    async listFavoriteMedia(options): Promise<MediaPage> {
+      await Promise.resolve();
+      const conditions: SQL[] = [
+        eq(image.isFavorite, 1),
+        eq(image.status, 'active'),
+        eq(image.mediaType, 'image'),
+        eq(album.status, 'active'),
+        eq(library.enabled, 1),
+      ];
+      if (options.folderId !== undefined) conditions.push(eq(image.albumId, options.folderId));
+      if (options.cursor) {
+        const decoded = readCursor(options.cursor);
+        const cursorCondition = or(
+          lt(image.updatedAt, decoded.lastSortKey),
+          and(eq(image.updatedAt, decoded.lastSortKey), lt(image.id, decoded.lastId)),
+        );
+        if (cursorCondition) conditions.push(cursorCondition);
+      }
+      const rows = db
+        .select({ media: image, trashCapability: library.trashCapability })
+        .from(image)
+        .innerJoin(album, eq(image.albumId, album.id))
+        .innerJoin(library, eq(album.libraryId, library.id))
+        .where(and(...conditions))
+        .orderBy(desc(image.updatedAt), desc(image.id))
+        .limit(options.limit + 1)
+        .all();
+      const page = rows.slice(0, options.limit);
+      const last = page.at(-1);
+      return {
+        items: page.map(({ media, trashCapability }) => toMediaMeta(media, trashCapability)),
+        nextCursor:
+          rows.length > options.limit && last ? encodeCursor(last.media.id, last.media.updatedAt) : null,
+      };
+    },
+
+    async setMediaFavorite(id, isFavorite): Promise<MediaItem> {
+      await Promise.resolve();
+      const result = db
+        .select({ media: image, trashCapability: library.trashCapability })
+        .from(image)
+        .innerJoin(album, eq(image.albumId, album.id))
+        .innerJoin(library, eq(album.libraryId, library.id))
+        .where(eq(image.id, id))
+        .get();
+      if (!result) throw new ImageNotFoundError(id);
+      if (result.media.mediaType !== 'image') throw new FavoriteUnsupportedMediaError(id);
+      const updatedAt = new Date().toISOString();
+      db.update(image)
+        .set({ isFavorite: isFavorite ? 1 : 0, updatedAt })
+        .where(eq(image.id, id))
+        .run();
+      return toMediaMeta(
+        { ...result.media, isFavorite: isFavorite ? 1 : 0, updatedAt },
+        result.trashCapability,
+      );
     },
 
     async getMediaMeta(id): Promise<MediaItem> {

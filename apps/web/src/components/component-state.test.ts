@@ -18,6 +18,7 @@ import {
   mediaCleanupMode,
   mediaSurfaceVisible,
   nextFocusIndex,
+  singleChildFolderTarget,
   routeLoadIsCurrent,
   parentDirectoryPath,
   resetPagination,
@@ -57,6 +58,27 @@ describe('browser navigation state', () => {
   it('allows only the latest route load to update shared state', () => {
     expect(routeLoadIsCurrent(2, 2)).toBe(true);
     expect(routeLoadIsCurrent(1, 2)).toBe(false);
+  });
+
+  it('enters a sole child folder only when the current folder has no direct media', () => {
+    expect(singleChildFolderTarget([{ id: 8 }], null)).toBe(8);
+    expect(singleChildFolderTarget([{ id: 8 }], 0)).toBe(8);
+    expect(singleChildFolderTarget([{ id: 8 }], 1)).toBeNull();
+    expect(singleChildFolderTarget([], 0)).toBeNull();
+    expect(singleChildFolderTarget([{ id: 8 }, { id: 9 }], 0)).toBeNull();
+  });
+
+  it('refreshes summaries after scan completion and exposes a return-to-roots control', () => {
+    const managePage = readFileSync(new URL('../pages/ManagePage.vue', import.meta.url), 'utf8');
+    const directoryPicker = readFileSync(new URL('./DirectoryPicker.vue', import.meta.url), 'utf8');
+    const browsePage = readFileSync(new URL('../pages/BrowsePage.vue', import.meta.url), 'utf8');
+    expect(managePage).toMatch(/if \(outcome === 'completed'\) \{\s*await loadLibraries\(\);/);
+    expect(directoryPicker).toContain('class="parent-button"');
+    expect(directoryPicker).toContain('@click="parentPath ? load(parentPath) : load()"');
+    expect(directoryPicker).toContain('&#x4E0A;&#x4E00;&#x5C42;');
+    expect(browsePage).toContain('skipAutoEntry=1');
+    expect(browsePage).toContain("const skipAutoEntry = route.query.skipAutoEntry === '1';");
+    expect(browsePage).toContain('if (!skipAutoEntry && targetFolderId !== null)');
   });
 
   it('accepts folder detail refreshes only for the unchanged route generation', () => {

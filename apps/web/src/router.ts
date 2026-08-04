@@ -6,6 +6,7 @@ export const router = createRouter({
   routes: [
     { path: '/', redirect: '/browse' },
     { path: '/manage', component: () => import('./pages/ManagePage.vue') },
+    { path: '/favorites', component: () => import('./pages/FavoritesPage.vue') },
     { path: '/browse', component: () => import('./pages/BrowsePage.vue') },
     { path: '/browse/:libraryId', component: () => import('./pages/BrowsePage.vue') },
     {

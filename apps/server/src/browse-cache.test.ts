@@ -101,6 +101,12 @@ describe('BrowseCache', () => {
       { name: 'version-two' },
     );
     expect(versionFactory).toHaveBeenCalledTimes(1);
+
+    const defaultVersionFactory = vi.fn(() => ({ name: 'version-three' }));
+    expect(createBrowseCache(connection.db).getOrCreate(scope, defaultVersionFactory)).toEqual({
+      name: 'version-three',
+    });
+    expect(defaultVersionFactory).toHaveBeenCalledTimes(1);
   });
 
   it('invalidates only requested folder scopes, then library and global scopes', () => {

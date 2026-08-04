@@ -26,6 +26,7 @@ import {
 import { encodeCursor, decodeCursor } from '@albumvault/contracts';
 import { normalizePath } from './path.js';
 import { createSortKey } from './sort.js';
+import { loginRemoteTestClient } from './test-auth.js';
 
 const testConfig: AppConfig = {
   port: 0,
@@ -923,6 +924,172 @@ describe('Album & Image API', () => {
     expect(body.format).toBe('jpeg');
     // Absolute path should not be exposed
     expect(body).not.toHaveProperty('normalizedPath');
+  });
+
+  it('favorites images, lists active favorites, and removes them when unfavorited', async () => {
+    const server = buildServer(testConfig, connection);
+    const sessionCookie = await loginRemoteTestClient(server);
+    const token = sessionCookie.slice('albumvault_session='.length);
+    const mobileHeaders = { authorization: `Bearer ${token}` };
+
+    const initial = await server.inject({ method: 'GET', url: '/api/v1/favorites' });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json<{ items: unknown[] }>().items).toEqual([]);
+
+    const favored = await server.inject({
+      method: 'POST',
+      url: `/api/v1/media/${imageId}/favorite`,
+      remoteAddress: '192.168.1.20',
+      headers: mobileHeaders,
+      payload: { isFavorite: true },
+    });
+    expect(favored.statusCode).toBe(200);
+    expect(favored.json()).toMatchObject({ id: imageId, mediaType: 'image', isFavorite: true });
+
+    const favorites = await server.inject({ method: 'GET', url: '/api/v1/favorites?limit=20' });
+    expect(favorites.statusCode).toBe(200);
+    expect(favorites.json<{ items: { id: number; isFavorite: boolean }[] }>().items).toEqual([
+      expect.objectContaining({ id: imageId, isFavorite: true }),
+    ]);
+
+    const unfavored = await server.inject({
+      method: 'PATCH',
+      url: `/api/v1/media/${imageId}/favorite`,
+      remoteAddress: '192.168.1.20',
+      headers: mobileHeaders,
+      payload: { isFavorite: false },
+    });
+    expect(unfavored.statusCode).toBe(200);
+    expect(unfavored.json()).toMatchObject({ id: imageId, isFavorite: false });
+    expect((await server.inject({ method: 'GET', url: '/api/v1/favorites' })).json()).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+
+    connection.db
+      .update(image)
+      .set({ isFavorite: 1, status: 'trashed', updatedAt: new Date().toISOString() })
+      .where(eq(image.id, imageId))
+      .run();
+    expect((await server.inject({ method: 'GET', url: '/api/v1/favorites' })).json()).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    await server.close();
+  });
+
+  it('favorites an entire folder while preserving partial per-image favorites', async () => {
+    const second = connection.db
+      .insert(image)
+      .values({
+        albumId,
+        filename: 'api-photo-2.jpg',
+        normalizedPath: normalizePath(join(libraryPath, 'TestAlbum', 'api-photo-2.jpg')),
+        size: 1,
+        mtime: Date.now(),
+        mediaType: 'image',
+        sortKey: createSortKey('api-photo-2.jpg'),
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .returning()
+      .get();
+    const server = buildServer(testConfig, connection);
+    const sessionCookie = await loginRemoteTestClient(server);
+    const token = sessionCookie.slice('albumvault_session='.length);
+    const mobile = {
+      remoteAddress: '192.168.1.20',
+      headers: { authorization: `Bearer ${token}` },
+    };
+
+    const favored = await server.inject({
+      ...mobile,
+      method: 'POST',
+      url: `/api/v1/folders/${String(albumId)}/favorite`,
+      payload: { isFavorite: true },
+    });
+    expect(favored.statusCode).toBe(200);
+    expect(favored.json()).toEqual({
+      folderId: albumId,
+      totalImages: 2,
+      favoriteImages: 2,
+      allFavorited: true,
+    });
+
+    const grouped = await server.inject({
+      ...mobile,
+      method: 'GET',
+      url: `/api/v1/favorites?folderId=${String(albumId)}&limit=20`,
+    });
+    expect(grouped.statusCode).toBe(200);
+    expect(
+      grouped
+        .json<{ items: { id: number }[] }>()
+        .items.map(({ id }) => id)
+        .sort((left, right) => left - right),
+    ).toEqual([imageId, second.id].sort((left, right) => left - right));
+
+    const partial = await server.inject({
+      ...mobile,
+      method: 'PATCH',
+      url: `/api/v1/media/${String(second.id)}/favorite`,
+      payload: { isFavorite: false },
+    });
+    expect(partial.statusCode).toBe(200);
+    expect(
+      (
+        await server.inject({
+          ...mobile,
+          method: 'GET',
+          url: `/api/v1/folders/${String(albumId)}/favorite`,
+        })
+      ).json(),
+    ).toEqual({
+      folderId: albumId,
+      totalImages: 2,
+      favoriteImages: 1,
+      allFavorited: false,
+    });
+    expect(
+      (
+        await server.inject({
+          ...mobile,
+          method: 'GET',
+          url: `/api/v1/favorites?folderId=${String(albumId)}&limit=20`,
+        })
+      ).json<{ items: { id: number }[] }>().items.map(({ id }) => id),
+    ).toEqual([imageId]);
+    await server.close();
+  });
+
+  it('rejects favorite updates for videos', async () => {
+    const video = connection.db
+      .insert(image)
+      .values({
+        albumId,
+        filename: 'favorite-not-allowed.mp4',
+        normalizedPath: normalizePath(join(libraryPath, 'TestAlbum', 'favorite-not-allowed.mp4')),
+        size: 1,
+        mtime: Date.now(),
+        mediaType: 'video',
+        sortKey: createSortKey('favorite-not-allowed.mp4'),
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .returning()
+      .get();
+    const server = buildServer(testConfig, connection);
+    const response = await server.inject({
+      method: 'PATCH',
+      url: `/api/v1/media/${video.id}/favorite`,
+      payload: { isFavorite: true },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(connection.db.select().from(image).where(eq(image.id, video.id)).get()?.isFavorite).toBe(0);
+    await server.close();
   });
 
   it('serves video metadata and byte ranges without exposing paths', async () => {

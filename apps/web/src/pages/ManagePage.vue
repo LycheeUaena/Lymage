@@ -52,6 +52,41 @@
       </div>
     </section>
 
+    <section v-if="authManagement.localAccess" class="panel update-settings">
+      <div class="update-copy">
+        <h2>应用更新</h2>
+        <p class="muted">当前版本 {{ updates.currentVersion }}。更新包会先在本机校验签名与完整性，再重启应用完成替换。</p>
+        <p v-if="updates.latestVersion" class="update-version">
+          {{ updates.state === 'idle' ? '已是最新版本' : `发现版本 ${updates.latestVersion}` }}
+        </p>
+        <p v-if="updates.notes" class="update-notes">{{ updates.notes }}</p>
+        <p v-if="updateMessage" :class="updateError ? 'error setting-message' : 'saved setting-message'" role="status">
+          {{ updateMessage }}
+        </p>
+      </div>
+      <div class="actions update-actions">
+        <button :disabled="updateBusy || updates.state === 'unsupported'" @click="checkForUpdates">
+          {{ updateBusy && updates.state === 'checking' ? '正在检查…' : '检查更新' }}
+        </button>
+        <button
+          v-if="updates.state === 'available'"
+          class="primary"
+          :disabled="updateBusy"
+          @click="downloadUpdate"
+        >
+          {{ updateBusy ? '正在下载…' : '下载更新' }}
+        </button>
+        <button
+          v-else-if="updates.state === 'ready'"
+          class="primary"
+          :disabled="updateBusy"
+          @click="applyUpdate"
+        >
+          立即更新并重启
+        </button>
+      </div>
+    </section>
+
     <section v-if="authManagement.localAccess" class="panel access-settings">
       <div>
         <h2>局域网访问账号</h2>
@@ -234,6 +269,14 @@ interface AuthStatus {
   authenticated: boolean;
   configured: boolean;
   username: string | null;
+}interface UpdateStatus {
+  currentVersion: string;
+  state: 'unsupported' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'applying' | 'error';
+  latestVersion: string | null;
+  notes: string | null;
+  publishedAt: string | null;
+  downloadSize: number | null;
+  error: string | null;
 }
 const libraries = ref<Library[]>([]);
 const scans = ref<ScanJob[]>([]);
@@ -274,7 +317,18 @@ const credentialPassword = ref('');
 const credentialConfirmation = ref('');
 const savingCredentials = ref(false);
 const credentialMessage = ref('');
-const credentialError = ref(false);
+const credentialError = ref(false);const updates = ref<UpdateStatus>({
+  currentVersion: 'unknown',
+  state: 'idle',
+  latestVersion: null,
+  notes: null,
+  publishedAt: null,
+  downloadSize: null,
+  error: null,
+});
+const updateBusy = ref(false);
+const updateMessage = ref('');
+const updateError = ref(false);
 let libraryRequestGeneration = 0;
 const scanPolling = createPollingCoordinator({
   intervalMs: 800,
@@ -327,6 +381,64 @@ async function loadAuthManagement(): Promise<void> {
   } catch (reason) {
     credentialError.value = true;
     credentialMessage.value = message(reason);
+  }
+}
+
+async function loadUpdateStatus(): Promise<void> {
+  try {
+    updates.value = await apiRequest<UpdateStatus>('/updates');
+    updateError.value = updates.value.state === 'error' || updates.value.state === 'unsupported';
+    updateMessage.value = updates.value.error ?? '';
+  } catch (reason) {
+    updateError.value = true;
+    updateMessage.value = message(reason);
+  }
+}
+
+async function checkForUpdates(): Promise<void> {
+  updateBusy.value = true;
+  updateMessage.value = '';
+  updateError.value = false;
+  try {
+    updates.value = await apiRequest<UpdateStatus>('/updates/check', { method: 'POST' });
+    updateError.value = updates.value.state === 'error' || updates.value.state === 'unsupported';
+    updateMessage.value = updates.value.error ?? (updates.value.state === 'idle' ? '当前已是最新版本' : '发现新版本');
+  } catch (reason) {
+    updateError.value = true;
+    updateMessage.value = message(reason);
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
+async function downloadUpdate(): Promise<void> {
+  updateBusy.value = true;
+  updateMessage.value = '';
+  updateError.value = false;
+  try {
+    updates.value = await apiRequest<UpdateStatus>('/updates/download', { method: 'POST' });
+    updateError.value = updates.value.state === 'error';
+    updateMessage.value = updates.value.error ?? '更新已下载并验证，可以重启安装';
+  } catch (reason) {
+    updateError.value = true;
+    updateMessage.value = message(reason);
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
+async function applyUpdate(): Promise<void> {
+  if (!window.confirm('应用将关闭、完成更新并重新启动。是否继续？')) return;
+  updateBusy.value = true;
+  updateMessage.value = '正在准备更新…';
+  updateError.value = false;
+  try {
+    updates.value = await apiRequest<UpdateStatus>('/updates/apply', { method: 'POST' });
+    updateMessage.value = '应用正在重启并安装更新…';
+  } catch (reason) {
+    updateBusy.value = false;
+    updateError.value = true;
+    updateMessage.value = message(reason);
   }
 }
 
@@ -469,6 +581,10 @@ async function monitorActiveScans(): Promise<void> {
       scans.value = jobs;
     },
   );
+  if (outcome === 'completed') {
+    await loadLibraries();
+    return;
+  }
   if (outcome === 'exhausted') {
     window.alert('扫描状态查询已停止，请稍后刷新媒体库管理页。');
   }
@@ -586,6 +702,8 @@ onMounted(() => {
     loadSettings(),
     loadSmartCoverProgress(),
     loadAuthManagement(),
+    loadUpdateStatus(),
+
   ]).then(() => monitorActiveScans());
 });
 onUnmounted(() => {
@@ -608,6 +726,42 @@ onUnmounted(() => {
   margin: 7px 0 0;
 }
 
+.update-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+  padding: 20px;
+}
+
+.update-copy {
+  min-width: 0;
+}
+
+.update-copy h2,
+.update-copy p {
+  margin: 0;
+}
+
+.update-copy p + p {
+  margin-top: 7px;
+}
+
+.update-version {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.update-notes {
+  max-width: 760px;
+  color: var(--muted);
+  white-space: pre-line;
+}
+
+.update-actions {
+  flex: none;
+}
 .add-library {
   padding: 20px;
   background: var(--surface);
@@ -913,6 +1067,15 @@ onUnmounted(() => {
   .global-settings {
     grid-template-columns: 1fr;
   }
+  .update-settings {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .update-actions {
+    justify-content: flex-start;
+  }
+
   .credential-form {
     grid-template-columns: 1fr;
   }

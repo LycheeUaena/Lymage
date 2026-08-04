@@ -4,8 +4,12 @@ import {
   BatchDeleteMediaBodySchema,
   BatchDeleteMediaResultSchema,
   ErrorSchema,
+  MediaFavoriteBodySchema,
   MediaItemSchema,
+  MediaPageQuerySchema,
+  MediaPageSchema,
   MediaParamsSchema,
+  type MediaPageQuery,
 } from '@albumvault/contracts';
 import type { GalleryService, MediaStreamInfo } from '../gallery.js';
 import type { DeletionService } from '../deletion.js';
@@ -26,6 +30,25 @@ export function registerMediaRoutes(
   explorerLauncher?: ExplorerLauncher,
 ): void {
   fastify.get(
+    '/favorites',
+    {
+      schema: {
+        tags: ['Media'],
+        querystring: MediaPageQuerySchema,
+        response: { 200: MediaPageSchema, 400: ErrorSchema },
+      },
+    },
+    (request) => {
+      const query = request.query as MediaPageQuery;
+      return gallery.listFavoriteMedia({
+        cursor: query.cursor,
+        limit: query.limit ?? 40,
+        folderId: query.folderId,
+      });
+    },
+  );
+
+  fastify.get(
     '/media/:id',
     {
       schema: {
@@ -35,6 +58,40 @@ export function registerMediaRoutes(
       },
     },
     (request) => gallery.getMediaMeta((request.params as { id: number }).id),
+  );
+
+  fastify.patch(
+    '/media/:id/favorite',
+    {
+      schema: {
+        tags: ['Media'],
+        params: MediaParamsSchema,
+        body: MediaFavoriteBodySchema,
+        response: { 200: MediaItemSchema, 400: ErrorSchema, 403: ErrorSchema, 404: ErrorSchema },
+      },
+    },
+    (request) => {
+      const { id } = request.params as { id: number };
+      const { isFavorite } = request.body as { isFavorite: boolean };
+      return gallery.setMediaFavorite(id, isFavorite);
+    },
+  );
+
+  fastify.post(
+    '/media/:id/favorite',
+    {
+      schema: {
+        tags: ['Media'],
+        params: MediaParamsSchema,
+        body: MediaFavoriteBodySchema,
+        response: { 200: MediaItemSchema, 400: ErrorSchema, 403: ErrorSchema, 404: ErrorSchema },
+      },
+    },
+    (request) => {
+      const { id } = request.params as { id: number };
+      const { isFavorite } = request.body as { isFavorite: boolean };
+      return gallery.setMediaFavorite(id, isFavorite);
+    },
   );
 
   if (deletion) {

@@ -29,6 +29,15 @@ export function routeLoadIsCurrent(generation: number, currentGeneration: number
   return generation === currentGeneration;
 }
 
+export function singleChildFolderTarget(
+  children: { id: number }[],
+  currentDirectMediaCount: number | null,
+): number | null {
+  const child = children.length === 1 ? children[0] : undefined;
+  if (!child || (currentDirectMediaCount !== null && currentDirectMediaCount > 0)) return null;
+  return child.id;
+}
+
 export function folderReloadIsCurrent(input: {
   startedGeneration: number;
   currentGeneration: number;

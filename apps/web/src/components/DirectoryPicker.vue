@@ -22,12 +22,20 @@
           {{ crumb.label }}
         </button>
       </div>
-      <button v-if="parentPath" class="parent-button" type="button" @click="load(parentPath)">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m15 18-6-6 6-6" />
-        </svg>
-        上一级
-      </button>
+      <div v-if="currentPath" class="picker-navigation">
+        <button
+          class="parent-button"
+          type="button"
+          title="返回上一层"
+          aria-label="返回上一层"
+          @click="parentPath ? load(parentPath) : load()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+          &#x4E0A;&#x4E00;&#x5C42;
+        </button>
+      </div>
       <p v-if="loading" class="picker-state muted">正在读取文件夹…</p>
       <p v-else-if="error" class="error">{{ error }}</p>
       <div v-else class="directory-list">
@@ -176,10 +184,22 @@ watch(
 .picker-breadcrumbs button:hover {
   background: var(--accent-soft);
 }
-.parent-button {
+.picker-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.picker-navigation button {
   min-height: 34px;
-  margin-top: 2px;
   padding-inline: 10px;
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.picker-navigation button:hover {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--surface-hover));
 }
 .picker-state {
   min-height: 180px;

@@ -106,6 +106,30 @@ export const AppSettingsPatchSchema = Type.Object(
 );
 export type AppSettingsPatch = Static<typeof AppSettingsPatchSchema>;
 
+export const UpdateStateSchema = Type.Union([
+  Type.Literal('unsupported'),
+  Type.Literal('idle'),
+  Type.Literal('checking'),
+  Type.Literal('available'),
+  Type.Literal('downloading'),
+  Type.Literal('ready'),
+  Type.Literal('applying'),
+  Type.Literal('error'),
+]);
+
+export const UpdateStatusSchema = Type.Object(
+  {
+    currentVersion: Type.String(),
+    state: UpdateStateSchema,
+    latestVersion: Type.Union([Type.String(), Type.Null()]),
+    notes: Type.Union([Type.String(), Type.Null()]),
+    publishedAt: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+    downloadSize: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    error: Type.Union([Type.String(), Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+export type UpdateStatus = Static<typeof UpdateStatusSchema>;
 export const AuthStatusSchema = Type.Object(
   {
     localAccess: Type.Boolean(),
@@ -429,6 +453,7 @@ export const MediaItemSchema = Type.Object(
     format: Type.Union([Type.String(), Type.Null()]),
     status: Type.String(),
     sortKey: Type.String(),
+    isFavorite: Type.Boolean(),
     canTrash: Type.Boolean(),
     trashUnavailableReason: Type.Union([Type.String(), Type.Null()]),
   },
@@ -447,12 +472,42 @@ export const MediaPageSchema = Type.Object(
 
 export type MediaPage = Static<typeof MediaPageSchema>;
 
+export const MediaPageQuerySchema = Type.Object(
+  {
+    cursor: Type.Optional(Type.String()),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+    folderId: Type.Optional(Type.Integer({ minimum: 1 })),
+  },
+  { additionalProperties: false },
+);
+
+export type MediaPageQuery = Static<typeof MediaPageQuerySchema>;
+
 export const MediaParamsSchema = Type.Object(
   {
     id: Type.Integer({ minimum: 1 }),
   },
   { additionalProperties: false },
 );
+
+export const MediaFavoriteBodySchema = Type.Object(
+  {
+    isFavorite: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+
+export const FolderFavoriteStatusSchema = Type.Object(
+  {
+    folderId: Type.Integer({ minimum: 1 }),
+    totalImages: Type.Integer({ minimum: 0 }),
+    favoriteImages: Type.Integer({ minimum: 0 }),
+    allFavorited: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+
+export type FolderFavoriteStatus = Static<typeof FolderFavoriteStatusSchema>;
 
 export const ImageSchema = Type.Object(
   {

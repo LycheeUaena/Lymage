@@ -34,9 +34,9 @@ This checklist is a release gate. A checked item should have reproducible eviden
 
 ## Version and installer
 
-- [ ] Set every application/package version and API version to `1.0.0`.
+- [ ] Set every application/package version and API version to `1.0.1`.
 - [ ] Run `pnpm install --frozen-lockfile`, typecheck, lint, tests, OpenAPI check, and production build from a clean checkout.
-- [ ] Build `Lymage-Setup-1.0.0-win-x64.exe` on a controlled Windows machine.
+- [ ] Build `Lymage-Setup-1.0.1-win-x64.exe` on a controlled Windows machine.
 - [ ] Test install, upgrade, uninstall, tray single-instance behavior, browser opening, dynamic port selection, LAN login, scan, smart covers, image/video preview, and shutdown on clean Windows 10/11 x64 VMs.
 - [ ] Confirm uninstall does not silently delete `%USERPROFILE%\.albumvault` user data.
 - [ ] Malware-scan the installer and publish its SHA-256 in signed release notes.

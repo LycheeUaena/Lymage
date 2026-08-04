@@ -75,6 +75,7 @@
     <p v-if="loading" class="muted">正在加载媒体…</p>
     <p v-else-if="error" class="error">{{ error }} <button @click="loadNext">重试</button></p>
     <p v-else-if="started && state.nextCursor === null" class="muted">已经到底了</p>
+    <p v-else-if="started && state.items.length === 0 && props.source === 'favorites'" class="empty">还没有收藏的照片</p>
     <div ref="sentinel" class="sentinel" />
   </section>
 
@@ -105,6 +106,7 @@
         draggable="false"
       />
       <div class="viewer-tools">
+        <button v-if="selectedMedia.mediaType === 'image'" :class="['viewer-favorite', { 'is-favorite': selectedMedia.isFavorite }]" type="button" :title="selectedMedia.isFavorite ? '取消收藏' : '收藏'" :aria-label="selectedMedia.isFavorite ? `取消收藏 ${selectedMedia.filename}` : `收藏 ${selectedMedia.filename}`" :aria-pressed="selectedMedia.isFavorite" :disabled="favoriteChangingIds.has(selectedMedia.id)" @click="toggleFavorite(selectedMedia)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.9a5.5 5.5 0 0 0-7.8 0L12 6l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.3a5.5 5.5 0 0 0 0-7.8Z" /></svg></button>
         <button
           type="button"
           :title="isFullscreen ? '退出全屏' : '全屏'"
@@ -317,6 +319,7 @@ interface MediaItem {
   filename: string;
   mediaType: 'image' | 'video';
   durationMs: number | null;
+  isFavorite: boolean;
   canTrash: boolean;
   trashUnavailableReason: string | null;
   width: number | null;
@@ -330,7 +333,10 @@ interface ViewerRect {
   height: number;
 }
 
-const props = defineProps<{ folderId: number }>();
+const props = withDefaults(
+  defineProps<{ folderId: number; source?: 'folder' | 'favorites' }>(),
+  { source: 'folder' },
+);
 const emit = defineEmits<{ changed: [] }>();
 const state = reactive(createPaginationState<MediaItem>((item) => item.id));
 const loading = ref(false);
@@ -359,6 +365,7 @@ const fadingOriginalIds = ref(new Set<number>());
 const retainedViewerImageIds = ref<number[]>([]);
 const deleting = ref(false);
 const copying = ref(false);
+const favoriteChangingIds = ref(new Set<number>());
 const moreMenuOpen = ref(false);
 const selecting = ref(false);
 const batchDeleting = ref(false);
@@ -550,9 +557,13 @@ const loadNext = singleFlight(async (): Promise<void> => {
   error.value = '';
   controller = new AbortController();
   try {
-    const query = cursor ? `?limit=40&cursor=${encodeURIComponent(cursor)}` : '?limit=40';
+    const query = new URLSearchParams({ limit: '40' });
+    if (cursor) query.set('cursor', cursor);
+    if (props.source === 'favorites' && props.folderId > 0) {
+      query.set('folderId', String(props.folderId));
+    }
     const page = await apiRequest<{ items: MediaItem[]; nextCursor: string | null }>(
-      `/folders/${props.folderId}/media${query}`,
+      `${props.source === 'favorites' ? '/favorites' : `/folders/${props.folderId}/media`}?${query.toString()}`,
       { signal: controller.signal },
     );
     if (appendPage(state, token, page.items, page.nextCursor)) {
@@ -879,6 +890,28 @@ function stopOriginalPrefetches(): void {
   prefetchedOriginalIds.value = new Set();
 }
 
+async function toggleFavorite(media: MediaItem): Promise<void> {
+  if (media.mediaType !== 'image' || favoriteChangingIds.value.has(media.id)) return;
+  const next = !media.isFavorite;
+  favoriteChangingIds.value = new Set([...favoriteChangingIds.value, media.id]);
+  try {
+    const updated = await apiRequest<MediaItem>(`/media/${media.id}/favorite`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isFavorite: next }),
+    });
+    state.items = updateItemById(state.items, media.id, () => updated);
+    emit('changed');
+    if (props.source === 'favorites' && !updated.isFavorite) {
+      closeViewer();
+      state.items = state.items.filter((item) => item.id !== media.id);
+    }
+  } catch (reason) {
+    window.alert(reason instanceof Error ? reason.message : String(reason));
+  } finally {
+    favoriteChangingIds.value = new Set([...favoriteChangingIds.value].filter((id) => id !== media.id));
+  }
+}
 async function remove(media: MediaItem): Promise<void> {
   if (!media.canTrash) return;
   if (
@@ -999,7 +1032,7 @@ watch(selectedMediaId, (id, previousId) => {
     void nextTick(() => focusTarget?.focus());
   }
 });
-watch(() => props.folderId, restart);
+watch(() => [props.folderId, props.source], restart);
 onMounted(() => {
   mounted = true;
   observer = new IntersectionObserver(
@@ -1389,6 +1422,27 @@ figure:focus-within figcaption {
   border: 0;
   color: white;
   background: transparent;
+}
+.viewer-tools .viewer-favorite {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  color: #ff8793;
+}
+.viewer-tools .viewer-favorite:hover:not(:disabled),
+.viewer-tools .viewer-favorite.is-favorite {
+  color: #ff5266;
+  background: rgb(40 12 18 / 82%);
+}
+.viewer-tools .viewer-favorite svg {
+  width: 19px;
+  height: 19px;
+  fill: transparent;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.viewer-tools .viewer-favorite.is-favorite svg {
+  fill: currentColor;
 }
 .viewer-tools {
   position: absolute;

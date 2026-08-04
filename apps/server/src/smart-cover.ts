@@ -230,15 +230,6 @@ export function createSmartCoverService(
         .get();
       if (source?.mediaType !== 'image') return null;
       const crop = JSON.parse(folder.smartCoverCropJson) as CropRect;
-      const metadata = await sharp(source.sourcePath ?? source.normalizedPath).metadata();
-      const orientedWidth = swapsOrientation(metadata.orientation)
-        ? metadata.height
-        : metadata.width;
-      const orientedHeight = swapsOrientation(metadata.orientation)
-        ? metadata.width
-        : metadata.height;
-      if (!orientedWidth || !orientedHeight) return null;
-      const pixelCrop = normalizedToPixels(crop, orientedWidth, orientedHeight);
       const etagInput = [
         source.id,
         source.size,
@@ -248,6 +239,24 @@ export function createSmartCoverService(
         height,
       ].join(':');
       const etag = '"' + createHash('sha1').update(etagInput).digest('hex') + '"';
+      const cached = renderedCovers.get(etag);
+      if (cached) {
+        return {
+          buffer: cached,
+          contentType: 'image/webp',
+          etag,
+          lastModified: new Date(source.mtime).toUTCString(),
+        };
+      }
+      const metadata = await sharp(source.sourcePath ?? source.normalizedPath).metadata();
+      const orientedWidth = swapsOrientation(metadata.orientation)
+        ? metadata.height
+        : metadata.width;
+      const orientedHeight = swapsOrientation(metadata.orientation)
+        ? metadata.width
+        : metadata.height;
+      if (!orientedWidth || !orientedHeight) return null;
+      const pixelCrop = normalizedToPixels(crop, orientedWidth, orientedHeight);
       let buffer = renderedCovers.get(etag);
       if (!buffer) {
         buffer = await sharp(source.sourcePath ?? source.normalizedPath)

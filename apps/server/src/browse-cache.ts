@@ -21,10 +21,10 @@ export function createBrowseCache(
   db: AlbumVaultDatabase,
   options: { version?: number } = {},
 ): BrowseCache {
-  // Version 2 invalidates payloads created before direct-delete capability was
-  // included in folder/media DTOs. Those cached payloads can otherwise keep
-  // CloudDrive delete controls disabled after the library becomes `direct`.
-  const version = options.version ?? 2;
+  // Version 3 invalidates payloads created before the favorite flag was added
+  // to folder/media DTOs. Those cached payloads otherwise fail response
+  // serialization because isFavorite is required by the media contract.
+  const version = options.version ?? 3;
 
   return {
     getOrCreate<T>(scope: CacheScope, factory: () => T): T {

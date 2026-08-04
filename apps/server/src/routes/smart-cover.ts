@@ -53,7 +53,7 @@ export function registerSmartCoverRoutes(
       reply.header('Content-Type', result.contentType);
       reply.header('ETag', result.etag);
       reply.header('Last-Modified', result.lastModified);
-      reply.header('Cache-Control', 'public, max-age=0, must-revalidate');
+      reply.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=86400');
       if (request.headers['if-none-match'] === result.etag) return reply.status(304).send();
       return reply.send(result.buffer);
     },
@@ -93,7 +93,7 @@ export function registerSmartCoverRoutes(
       reply.header('Content-Type', result.contentType);
       reply.header('ETag', result.etag);
       reply.header('Last-Modified', result.lastModified);
-      reply.header('Cache-Control', 'public, max-age=0, must-revalidate');
+      reply.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=86400');
       if (request.headers['if-none-match'] === result.etag) return reply.status(304).send();
       return reply.send(result.buffer);
     },

@@ -35,12 +35,16 @@ import { registerSmartCoverRoutes } from './routes/smart-cover.js';
 import { createAuthService } from './auth.js';
 import { registerAuthRoutes, requireLanAuthentication } from './routes/auth.js';
 
+import { createUpdateService, loadRuntimeUpdateConfig, type UpdateService } from './update.js';
+import { registerUpdateRoutes } from './routes/update.js';
 export interface ServerDependencies {
   trashService?: ReturnType<typeof createTrashService>;
   libraryServiceOptions?: LibraryServiceOptions;
   directoryBrowser?: DirectoryBrowser;
   mediaToolRunner?: MediaToolRunner;
   faceDetector?: FaceDetector;
+  updateService?: UpdateService;
+  onUpdateApply?: (update: { archivePath: string; version: string }) => void;
 }
 
 export interface ServerOptions {
@@ -105,6 +109,15 @@ export function buildServer(
           else smartCoverService.cancel();
         });
         registerSettingsRoutes(instance, settingsService, smartCoverService);
+        const runtimeUpdateConfig = loadRuntimeUpdateConfig();
+        const updateService = dependencies.updateService ?? createUpdateService({
+          dataDir: config.dataDir,
+          feedUrl: runtimeUpdateConfig.feedUrl,
+          publicKey: runtimeUpdateConfig.publicKey,
+          onApply: dependencies.onUpdateApply,
+        });
+        registerUpdateRoutes(instance, updateService);
+        void updateService.check();
 
         // Register scan routes
         const scanService = createScanService(connection.db, {
