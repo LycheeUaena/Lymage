@@ -9,6 +9,7 @@ import {
   type BrowseLibrary,
   type Folder,
   type FolderDetail,
+  type FolderFavoriteStatus,
   type FolderPage,
   type FolderSearchResponse,
   type FolderSiblingList,
@@ -34,9 +35,53 @@ export interface FolderService {
   listChildren(id: number, options: FolderPageOptions): FolderPage;
   listDirectImages(id: number, options: FolderPageOptions): AlbumImagesResponse;
   listDirectMedia(id: number, options: FolderPageOptions): MediaPage;
+  getFavoriteStatus(id: number): FolderFavoriteStatus;
+  setFavorite(id: number, isFavorite: boolean): FolderFavoriteStatus;
 }
 
 export function createFolderService(db: AlbumVaultDatabase, cache?: BrowseCache): FolderService {
+  function readFavoriteStatus(id: number): FolderFavoriteStatus {
+    requireFolder(db, id);
+    const result = db
+      .select({
+        totalImages: sql<number>`count(*)`,
+        favoriteImages: sql<number>`coalesce(sum(case when ${image.isFavorite} = 1 then 1 else 0 end), 0)`,
+      })
+      .from(image)
+      .where(
+        and(
+          eq(image.albumId, id),
+          eq(image.status, 'active'),
+          eq(image.mediaType, 'image'),
+        ),
+      )
+      .get();
+    const totalImages = Number(result?.totalImages ?? 0);
+    const favoriteImages = Number(result?.favoriteImages ?? 0);
+    return {
+      folderId: id,
+      totalImages,
+      favoriteImages,
+      allFavorited: totalImages > 0 && favoriteImages === totalImages,
+    };
+  }
+
+  function setFolderFavorite(id: number, isFavorite: boolean): FolderFavoriteStatus {
+    const folder = requireFolder(db, id);
+    db.update(image)
+      .set({ isFavorite: isFavorite ? 1 : 0, updatedAt: new Date().toISOString() })
+      .where(
+        and(
+          eq(image.albumId, id),
+          eq(image.status, 'active'),
+          eq(image.mediaType, 'image'),
+        ),
+      )
+      .run();
+    cache?.invalidateFolders(folder.libraryId, [id]);
+    return readFavoriteStatus(id);
+  }
+
   const uncached: FolderService = {
     searchFolders(query, limit) {
       const normalizedQuery = query.trim();
@@ -343,11 +388,18 @@ export function createFolderService(db: AlbumVaultDatabase, cache?: BrowseCache)
       const trashCapability = trashCapabilityDto(configuredLibrary.trashCapability);
       const conditions: SQL[] = [eq(image.albumId, id), eq(image.status, 'active')];
       if (options.cursor !== undefined) {
-        const decoded = readFolderCursor(options.cursor);
-        const cursorCondition = or(
-          gt(image.sortKey, decoded.lastSortKey),
-          and(eq(image.sortKey, decoded.lastSortKey), gt(image.id, decoded.lastId)),
+        const decoded = readMediaCursor(options.cursor);
+        const laterInSameType = and(
+          eq(image.mediaType, decoded.mediaType),
+          or(
+            gt(image.sortKey, decoded.sortKey),
+            and(eq(image.sortKey, decoded.sortKey), gt(image.id, decoded.id)),
+          ),
         );
+        const cursorCondition =
+          decoded.mediaType === 'image'
+            ? or(laterInSameType, eq(image.mediaType, 'video'))
+            : laterInSameType;
         if (!cursorCondition) throw new InvalidFolderCursorError();
         conditions.push(cursorCondition);
       }
@@ -355,7 +407,11 @@ export function createFolderService(db: AlbumVaultDatabase, cache?: BrowseCache)
         .select()
         .from(image)
         .where(and(...conditions))
-        .orderBy(asc(image.sortKey), asc(image.id))
+        .orderBy(
+          sql`case when ${image.mediaType} = 'image' then 0 else 1 end`,
+          asc(image.sortKey),
+          asc(image.id),
+        )
         .limit(options.limit + 1)
         .all();
       const page = rows.slice(0, options.limit);
@@ -372,11 +428,20 @@ export function createFolderService(db: AlbumVaultDatabase, cache?: BrowseCache)
           format: row.format,
           status: row.status,
           sortKey: row.sortKey,
+          isFavorite: row.isFavorite === 1,
           ...trashCapability,
         })),
         nextCursor:
-          rows.length > options.limit && last ? encodeCursor(last.id, last.sortKey) : null,
+          rows.length > options.limit && last ? encodeMediaCursor(last) : null,
       };
+    },
+
+    getFavoriteStatus(id) {
+      return readFavoriteStatus(id);
+    },
+
+    setFavorite(id, isFavorite) {
+      return setFolderFavorite(id, isFavorite);
     },
   };
   if (!cache) return uncached;
@@ -446,6 +511,8 @@ export function createFolderService(db: AlbumVaultDatabase, cache?: BrowseCache)
         () => uncached.listDirectMedia(id, options),
       );
     },
+    getFavoriteStatus: (id) => uncached.getFavoriteStatus(id),
+    setFavorite: (id, isFavorite) => uncached.setFavorite(id, isFavorite),
   };
 }
 
@@ -488,6 +555,34 @@ function readFolderCursor(cursor: string): { lastId: number; lastSortKey: string
     const decoded = decodeCursor(cursor);
     if (decoded.lastSortKey === undefined) throw new Error('Cursor is missing a sort key');
     return { lastId: decoded.lastId, lastSortKey: decoded.lastSortKey };
+  } catch {
+    throw new InvalidFolderCursorError();
+  }
+}
+
+interface MediaCursor {
+  mediaType: 'image' | 'video';
+  sortKey: string;
+  id: number;
+}
+
+function encodeMediaCursor(row: typeof image.$inferSelect): string {
+  return Buffer.from(JSON.stringify([row.mediaType, row.sortKey, row.id]), 'utf8').toString('base64url');
+}
+
+function readMediaCursor(cursor: string): MediaCursor {
+  try {
+    const decoded: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (
+      !Array.isArray(decoded) ||
+      (decoded[0] !== 'image' && decoded[0] !== 'video') ||
+      typeof decoded[1] !== 'string' ||
+      !Number.isInteger(decoded[2]) ||
+      decoded[2] < 1
+    ) {
+      throw new Error('Invalid media cursor');
+    }
+    return { mediaType: decoded[0], sortKey: decoded[1], id: decoded[2] };
   } catch {
     throw new InvalidFolderCursorError();
   }

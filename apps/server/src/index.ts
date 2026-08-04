@@ -36,9 +36,14 @@ async function main(): Promise<void> {
 
   running = await startAlbumVaultServer({
     host: desktopMode ? '0.0.0.0' : undefined,
-    port: desktopMode ? 0 : undefined,
+    port: desktopMode ? Number(process.env.PORT ?? 7362) : undefined,
     webRoot: process.env.ALBUMVAULT_WEB_ROOT,
     migrationsDir: process.env.ALBUMVAULT_MIGRATIONS_DIR,
+    onUpdateApply: desktopMode
+      ? ({ archivePath, version }) => {
+          process.stdout.write(`ALBUMVAULT_UPDATE=${archivePath}\t${version}\n`);
+        }
+      : undefined,
   });
   if (wasShutdownRequested()) {
     await shutdown();

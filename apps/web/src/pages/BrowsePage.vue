@@ -86,13 +86,25 @@
           {{ folder.directImageCount }} 张直属图片 · {{ folder.directVideoCount }} 个直属视频 ·
           {{ folder.childFolderCount }} 个子文件夹
         </p>
-        <button
-          v-if="folder.childFolderCount === 0 && folder.canTrash === true"
-          class="danger"
-          @click="removeFolder"
-        >
-          删除此文件夹
-        </button>
+        <div class="folder-actions">
+          <button
+            v-if="folder.directImageCount > 0 && favoriteStatus"
+            class="folder-favorite"
+            :class="{ active: favoriteStatus.allFavorited }"
+            :disabled="favoriteChanging"
+            @click="toggleFolderFavorite"
+          >
+            <span aria-hidden="true">{{ favoriteStatus.allFavorited ? '♥' : '♡' }}</span>
+            {{ favoriteChanging ? '处理中…' : favoriteStatus.allFavorited ? '取消收藏整套' : '收藏整套' }}
+          </button>
+          <button
+            v-if="folder.childFolderCount === 0 && folder.canTrash === true"
+            class="danger"
+            @click="removeFolder"
+          >
+            删除此文件夹
+          </button>
+        </div>
       </div>
       <div v-else class="folder-heading">
         <p class="muted">{{ children.length }} 个文件夹</p>
@@ -107,6 +119,7 @@
       <p v-else-if="!folder || folder.directMediaCount === 0" class="empty">这个位置没有内容</p>
       <MediaMasonry
         v-if="folder && folder.directMediaCount > 0"
+        :key="mediaReloadKey"
         :folder-id="folder.id"
         @changed="handleMediaChanged"
       />
@@ -123,6 +136,7 @@ import {
   folderMediaSummary,
   folderReloadIsCurrent,
   routeLoadIsCurrent,
+  singleChildFolderTarget,
 } from '../components/component-state.js';
 import FolderCardGrid from '../components/FolderCardGrid.vue';
 import MediaMasonry from '../components/MediaMasonry.vue';
@@ -159,9 +173,16 @@ interface Folder {
   canTrash?: boolean;
   breadcrumb?: { id: number; name: string }[];
 }
+interface FolderFavoriteStatus {
+  folderId: number;
+  totalImages: number;
+  favoriteImages: number;
+  allFavorited: boolean;
+}
 interface BrowseViewSnapshot {
   libraries: Library[];
   folder: Folder | null;
+  favoriteStatus: FolderFavoriteStatus | null;
   children: Folder[];
   siblings: { items: Folder[]; selectedId: number } | null;
 }
@@ -171,6 +192,9 @@ const libraries = ref<Library[]>([]);
 const failedLibraryCovers = reactive(new Set<number>());
 const loadedLibraryCovers = reactive(new Set<number>());
 const folder = ref<Folder | null>(null);
+const favoriteStatus = ref<FolderFavoriteStatus | null>(null);
+const favoriteChanging = ref(false);
+const mediaReloadKey = ref(0);
 const children = ref<Folder[]>([]);
 const siblings = ref<{ items: Folder[]; selectedId: number } | null>(null);
 const loading = ref(false);
@@ -183,8 +207,8 @@ const backTarget = computed(() => {
   if (mode.value === 'library') return '/browse';
   if (!folder.value) return null;
   return folder.value.parentId
-    ? `/browse/${folder.value.libraryId}/folder/${folder.value.parentId}`
-    : `/browse/${folder.value.libraryId}`;
+    ? `/browse/${folder.value.libraryId}/folder/${folder.value.parentId}?skipAutoEntry=1`
+    : `/browse/${folder.value.libraryId}?skipAutoEntry=1`;
 });
 const backLabel = computed(() => (mode.value === 'library' ? '返回图库' : '返回上一级'));
 async function request<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -215,17 +239,20 @@ async function load(): Promise<void> {
   const libraryId = String(route.params.libraryId ?? '');
   const folderId = Number(route.params.folderId);
   const routeKey = route.fullPath;
+  const skipAutoEntry = route.query.skipAutoEntry === '1';
   const cached = browseViewCache.read(routeKey);
   loading.value = cached === undefined;
   error.value = '';
   if (cached) {
     libraries.value = cached.libraries;
     folder.value = cached.folder;
+    favoriteStatus.value = cached.favoriteStatus;
     children.value = cached.children;
     siblings.value = cached.siblings;
   } else {
     libraries.value = [];
     folder.value = null;
+    favoriteStatus.value = null;
     children.value = [];
     siblings.value = null;
   }
@@ -237,9 +264,16 @@ async function load(): Promise<void> {
       if (routeLoadIsCurrent(generation, loadGeneration)) libraries.value = items;
     } else if (loadMode === 'library') {
       const items = await allFolders(`/libraries/${libraryId}/top-folders`, localController.signal);
-      if (routeLoadIsCurrent(generation, loadGeneration)) children.value = items;
+      if (routeLoadIsCurrent(generation, loadGeneration)) {
+        const targetFolderId = singleChildFolderTarget(items, null);
+        if (!skipAutoEntry && targetFolderId !== null) {
+          await router.replace(`/browse/${libraryId}/folder/${targetFolderId}`);
+          return;
+        }
+        children.value = items;
+      }
     } else {
-      const [detail, siblingList, childList] = await Promise.all([
+      const [detail, siblingList, childList, loadedFavoriteStatus] = await Promise.all([
         request<Folder & { breadcrumb: { id: number; name: string }[] }>(
           `/folders/${folderId}`,
           localController.signal,
@@ -249,9 +283,19 @@ async function load(): Promise<void> {
           localController.signal,
         ),
         allFolders(`/folders/${folderId}/children`, localController.signal),
+        request<FolderFavoriteStatus>(
+          `/folders/${folderId}/favorite`,
+          localController.signal,
+        ),
       ]);
       if (routeLoadIsCurrent(generation, loadGeneration)) {
+        const targetFolderId = singleChildFolderTarget(childList, detail.directMediaCount);
+        if (!skipAutoEntry && targetFolderId !== null) {
+          await router.replace(`/browse/${detail.libraryId}/folder/${targetFolderId}`);
+          return;
+        }
         folder.value = detail;
+        favoriteStatus.value = loadedFavoriteStatus;
         siblings.value = siblingList;
         children.value = childList;
       }
@@ -260,6 +304,7 @@ async function load(): Promise<void> {
       browseViewCache.write(routeKey, {
         libraries: libraries.value,
         folder: folder.value,
+        favoriteStatus: favoriteStatus.value,
         children: children.value,
         siblings: siblings.value,
       });
@@ -316,9 +361,39 @@ async function removeFolder(): Promise<void> {
     window.alert(message(reason));
   }
 }
+async function reloadFavoriteStatus(): Promise<void> {
+  if (!folder.value) return;
+  try {
+    favoriteStatus.value = await apiRequest<FolderFavoriteStatus>(
+      `/folders/${String(folder.value.id)}/favorite`,
+    );
+  } catch {
+    /* The next navigation refreshes it. */
+  }
+}
+async function toggleFolderFavorite(): Promise<void> {
+  if (!folder.value || !favoriteStatus.value || favoriteChanging.value) return;
+  favoriteChanging.value = true;
+  try {
+    favoriteStatus.value = await apiRequest<FolderFavoriteStatus>(
+      `/folders/${String(folder.value.id)}/favorite`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isFavorite: !favoriteStatus.value.allFavorited }),
+      },
+    );
+    browseViewCache.clear();
+    mediaReloadKey.value++;
+  } catch (reason) {
+    window.alert(message(reason));
+  } finally {
+    favoriteChanging.value = false;
+  }
+}
 async function handleMediaChanged(): Promise<void> {
   browseViewCache.clear();
-  await reloadDetail();
+  await Promise.all([reloadDetail(), reloadFavoriteStatus()]);
 }
 function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
@@ -353,6 +428,11 @@ onBeforeUnmount(() => {
 .folder-heading p {
   margin: 7px 0 0;
 }
+.folder-actions { display: flex; align-items: center; gap: 10px; }
+.folder-favorite { display: inline-flex; align-items: center; gap: 7px; border-color: rgb(255 107 125 / 38%); color: #ff8793; background: rgb(45 18 24 / 62%); }
+.folder-favorite span { font-size: 20px; line-height: 1; }
+.folder-favorite.active { color: #ffd2d8; background: rgb(110 30 44 / 72%); }
+.folder-favorite:disabled { opacity: .55; }
 
 .browser {
   display: block;

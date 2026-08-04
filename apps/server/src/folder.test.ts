@@ -140,6 +140,121 @@ describe('FolderService', () => {
     expect(service.getFolder(folderB.id)).toMatchObject({ id: folderB.id, mediaCount: 0 });
   });
 
+  it('favorites an entire folder remotely while preserving partial image favorites', async () => {
+    const now = new Date().toISOString();
+    const configuredLibrary = connection.db
+      .insert(library)
+      .values({
+        name: 'Favorites',
+        path: 'c:/favorites',
+        type: 'album',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    const root = connection.db
+      .insert(libraryRoot)
+      .values({ libraryId: configuredLibrary.id, normalizedPath: 'c:/favorites' })
+      .returning()
+      .get();
+    const folder = insertFolder('Set', 'c:/favorites/set', null, 1, root.id, 3, 2, 0, {
+      directVideoCount: 1,
+      directMediaCount: 3,
+      videoCount: 1,
+      mediaCount: 3,
+    });
+    const first = connection.db
+      .insert(image)
+      .values({
+        albumId: folder.id,
+        filename: '01.jpg',
+        normalizedPath: 'c:/favorites/set/01.jpg',
+        size: 10,
+        mtime: 1,
+        sortKey: createSortKey('01.jpg'),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    const second = connection.db
+      .insert(image)
+      .values({
+        albumId: folder.id,
+        filename: '02.jpg',
+        normalizedPath: 'c:/favorites/set/02.jpg',
+        size: 10,
+        mtime: 2,
+        sortKey: createSortKey('02.jpg'),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    const video = connection.db
+      .insert(image)
+      .values({
+        albumId: folder.id,
+        filename: 'clip.mp4',
+        normalizedPath: 'c:/favorites/set/clip.mp4',
+        size: 10,
+        mtime: 3,
+        mediaType: 'video',
+        sortKey: createSortKey('clip.mp4'),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    const config: AppConfig = {
+      port: 3000,
+      host: '127.0.0.1',
+      dataDir,
+      logLevel: 'silent',
+      scanConcurrencyPerDisk: 2,
+    };
+    const server = buildServer(config, connection);
+    const cookie = await loginRemoteTestClient(server);
+
+    const favoriteAll = await server.inject({
+      method: 'POST',
+      url: `/api/v1/folders/${String(folder.id)}/favorite`,
+      remoteAddress: '192.168.1.20',
+      headers: { cookie, 'content-type': 'application/json' },
+      payload: { isFavorite: true },
+    });
+    expect(favoriteAll.statusCode).toBe(200);
+    expect(favoriteAll.json()).toEqual({
+      folderId: folder.id,
+      totalImages: 2,
+      favoriteImages: 2,
+      allFavorited: true,
+    });
+    expect(
+      connection.db.select().from(image).where(eq(image.id, video.id)).get()?.isFavorite,
+    ).toBe(0);
+
+    connection.db.update(image).set({ isFavorite: 0 }).where(eq(image.id, first.id)).run();
+    const partial = await server.inject({
+      method: 'GET',
+      url: `/api/v1/folders/${String(folder.id)}/favorite`,
+      remoteAddress: '192.168.1.20',
+      headers: { cookie },
+    });
+    expect(partial.json()).toMatchObject({ totalImages: 2, favoriteImages: 1, allFavorited: false });
+    const favorites = await server.inject({
+      method: 'GET',
+      url: `/api/v1/favorites?folderId=${String(folder.id)}&limit=20`,
+      remoteAddress: '192.168.1.20',
+      headers: { cookie },
+    });
+    expect(favorites.statusCode).toBe(200);
+    expect(favorites.json()).toMatchObject({ items: [{ id: second.id }] });
+
+    await server.close();
+  });
+
   it('rejects cached folder browsing after its library is disabled', () => {
     const now = new Date().toISOString();
     const configuredLibrary = connection.db
@@ -375,6 +490,18 @@ describe('FolderService', () => {
           createdAt: now,
           updatedAt: now,
         },
+        {
+          albumId: folder.id,
+          filename: 'z-photo.jpg',
+          normalizedPath: 'c:/mixed/folder/z-photo.jpg',
+          size: 4,
+          mtime: 4,
+          mediaType: 'image',
+          durationMs: null,
+          sortKey: 'z',
+          createdAt: now,
+          updatedAt: now,
+        },
       ])
       .returning()
       .all();
@@ -394,7 +521,17 @@ describe('FolderService', () => {
     expect(first.nextCursor).toBeTruthy();
 
     const second = service.listDirectMedia(folder.id, { limit: 1, cursor: first.nextCursor! });
-    expect(second).toEqual({
+    expect(second.items).toEqual([
+      expect.objectContaining({
+        id: rows[3]!.id,
+        mediaType: 'image',
+        durationMs: null,
+      }),
+    ]);
+    expect(second.nextCursor).toBeTruthy();
+
+    const third = service.listDirectMedia(folder.id, { limit: 1, cursor: second.nextCursor! });
+    expect(third).toEqual({
       items: [
         expect.objectContaining({
           id: rows[1]!.id,

@@ -123,6 +123,7 @@ describe('contracts', () => {
       format: 'mp4',
       status: 'active',
       sortKey: 'clip.mp4',
+      isFavorite: false,
       canTrash: false,
       trashUnavailableReason: '当前媒体库暂时无法使用系统回收站。',
     };

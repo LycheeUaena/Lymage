@@ -1,6 +1,8 @@
 Unicode true
 RequestExecutionLevel user
 
+!include "MUI2.nsh"
+
 !ifndef STAGE_DIR
   !error "STAGE_DIR is required"
 !endif
@@ -8,14 +10,14 @@ RequestExecutionLevel user
   !error "OUTPUT_DIR is required"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "1.0.0"
+  !define APP_VERSION "1.0.1"
 !endif
 
 Name "Lymage"
 OutFile "${OUTPUT_DIR}\Lymage-Setup-${APP_VERSION}-win-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Lymage"
 InstallDirRegKey HKCU "Software\Lymage" "InstallDir"
-SetCompressor /SOLID lzma
+SetCompressor /FINAL lzma
 
 VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey /LANG=2052 "ProductName" "Lymage"
@@ -24,12 +26,24 @@ VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright 2026 Lymage"
 
-LicenseData "${STAGE_DIR}\LICENSE"
-Page license
-Page directory
-Page instfiles
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Welcome to Lymage"
+!define MUI_WELCOMEPAGE_TEXT "Lymage keeps your private media library local, lightweight, and under your control.$\r$\n$\r$\nThis installer includes the Windows runtime needed to get started."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Lymage.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Lymage"
+!define MUI_FINISHPAGE_LINK "Lymage private media library"
+!define MUI_FINISHPAGE_LINK_LOCATION "https://gitee.com/lycheeuaena/album-vault"
 
-Section "Lymage" SEC_MAIN
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${STAGE_DIR}\current\LICENSE"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Section "Lymage application" SEC_MAIN
+  SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
@@ -44,6 +58,10 @@ Section "Lymage" SEC_MAIN
   CreateDirectory "$SMPROGRAMS\Lymage"
   CreateShortcut "$SMPROGRAMS\Lymage\Lymage.lnk" "$INSTDIR\Lymage.exe"
   CreateShortcut "$SMPROGRAMS\Lymage\Uninstall Lymage.lnk" "$INSTDIR\Uninstall.exe"
+SectionEnd
+
+Section /o "Desktop shortcut" SEC_DESKTOP
+  SetShellVarContext current
   CreateShortcut "$DESKTOP\Lymage.lnk" "$INSTDIR\Lymage.exe"
 SectionEnd
 

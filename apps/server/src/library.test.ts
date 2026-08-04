@@ -94,6 +94,60 @@ describe('Library configuration', () => {
     ).toEqual({ scanVideos: 0 });
   });
 
+  it('deletes a library containing nested albums', async () => {
+    const created = await service().create({
+      name: 'Nested folders',
+      type: 'album',
+      roots: [firstRoot],
+    });
+    const parent = connection.db
+      .insert(album)
+      .values({
+        libraryId: created.id,
+        name: 'Parent',
+        normalizedPath: normalizePath(join(firstRoot, 'Parent')),
+        sortKey: 'parent',
+        depth: 1,
+      })
+      .returning({ id: album.id })
+      .get();
+    const child = connection.db
+      .insert(album)
+      .values({
+        libraryId: created.id,
+        parentId: parent.id,
+        name: 'Child',
+        normalizedPath: normalizePath(join(firstRoot, 'Parent', 'Child')),
+        sortKey: 'child',
+        depth: 2,
+      })
+      .returning({ id: album.id })
+      .get();
+    connection.db
+      .insert(album)
+      .values({
+        libraryId: created.id,
+        parentId: child.id,
+        name: 'Grandchild',
+        normalizedPath: normalizePath(join(firstRoot, 'Parent', 'Child', 'Grandchild')),
+        sortKey: 'grandchild',
+        depth: 3,
+      })
+      .run();
+
+    await expect(service().delete(created.id)).resolves.toBeUndefined();
+    expect(
+      connection.raw.prepare('select count(*) as count from library where id = ?').get(created.id),
+    ).toEqual({
+      count: 0,
+    });
+    expect(
+      connection.raw
+        .prepare('select count(*) as count from album where library_id = ?')
+        .get(created.id),
+    ).toEqual({ count: 0 });
+  });
+
   it('persists scanVideos true and returns it consistently from create, list, and getById', async () => {
     const created = await service().create({
       name: 'Videos',

@@ -19,9 +19,11 @@ constexpr UINT kReadyMessage = WM_APP + 2;
 constexpr UINT kFailureMessage = WM_APP + 3;
 constexpr UINT kOpenMessage = WM_APP + 4;
 constexpr UINT kQuitMessage = WM_APP + 5;
+constexpr UINT kUpdateMessage = WM_APP + 6;
 constexpr UINT kMenuOpen = 1001;
 constexpr UINT kMenuExit = 1002;
 constexpr char kReadyPrefix[] = "ALBUMVAULT_READY=";
+constexpr char kUpdatePrefix[] = "ALBUMVAULT_UPDATE=";
 
 HWND g_window = nullptr;
 NOTIFYICONDATAW g_tray{};
@@ -121,6 +123,9 @@ void readChildOutput() {
       if (line.starts_with(kReadyPrefix)) {
         auto url = std::make_unique<std::wstring>(utf8ToWide(line.substr(sizeof(kReadyPrefix) - 1)));
         PostMessageW(g_window, kReadyMessage, 0, reinterpret_cast<LPARAM>(url.release()));
+      } else if (line.starts_with(kUpdatePrefix)) {
+        auto update = std::make_unique<std::wstring>(utf8ToWide(line.substr(sizeof(kUpdatePrefix) - 1)));
+        PostMessageW(g_window, kUpdateMessage, 0, reinterpret_cast<LPARAM>(update.release()));
       }
     }
   }
@@ -148,11 +153,11 @@ bool startServer() {
   SetHandleInformation(g_childOutput, HANDLE_FLAG_INHERIT, 0);
 
   const auto root = executableDirectory();
-  const auto nodePath = root / L"runtime" / L"node.exe";
-  const auto entryPath = root / L"app" / L"apps" / L"server" / L"dist" / L"index.js";
-  const auto webRoot = root / L"web";
-  const auto migrationsRoot = root / L"migrations";
-  const auto mediaToolsRoot = root / L"media-tools";
+  const auto nodePath = root / L"current" / L"runtime" / L"node.exe";
+  const auto entryPath = root / L"current" / L"app" / L"apps" / L"server" / L"dist" / L"index.js";
+  const auto webRoot = root / L"current" / L"web";
+  const auto migrationsRoot = root / L"current" / L"migrations";
+  const auto mediaToolsRoot = root / L"current" / L"media-tools";
   if (!std::filesystem::is_regular_file(nodePath) || !std::filesystem::is_regular_file(entryPath)) {
     CloseHandle(childInputRead);
     CloseHandle(childOutputWrite);
@@ -167,6 +172,9 @@ bool startServer() {
   SetEnvironmentVariableW(L"ALBUMVAULT_WEB_ROOT", webRoot.c_str());
   SetEnvironmentVariableW(L"ALBUMVAULT_MIGRATIONS_DIR", migrationsRoot.c_str());
   SetEnvironmentVariableW(L"LYMAGE_MEDIA_TOOLS_ROOT", mediaToolsRoot.c_str());
+  const auto updateConfig = root / L"update-config.json";
+  SetEnvironmentVariableW(L"ALBUMVAULT_UPDATE_CONFIG", updateConfig.c_str());
+  SetEnvironmentVariableW(L"ALBUMVAULT_INSTALL_ROOT", root.c_str());
 
   std::wstring command = L"\"" + nodePath.wstring() + L"\" \"" + entryPath.wstring() + L"\"";
   STARTUPINFOW startup{};
@@ -194,6 +202,34 @@ bool startServer() {
   return true;
 }
 
+std::wstring quoteArgument(const std::wstring& value) {
+  return L"\"" + value + L"\"";
+}
+
+bool launchUpdater(const std::wstring& request) {
+  const size_t separator = request.find(L'\t');
+  if (separator == std::wstring::npos) return false;
+  const std::filesystem::path archive(request.substr(0, separator));
+  const std::wstring version = request.substr(separator + 1);
+  const auto root = executableDirectory();
+  const auto source = root / L"LymageUpdater.exe";
+  if (!std::filesystem::is_regular_file(archive) || !std::filesystem::is_regular_file(source) || version.empty()) return false;
+  wchar_t temporary[MAX_PATH]{};
+  if (GetTempPathW(MAX_PATH, temporary) == 0) return false;
+  const auto updater = std::filesystem::path(temporary) / (L"LymageUpdater-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
+  std::error_code error;
+  std::filesystem::copy_file(source, updater, std::filesystem::copy_options::overwrite_existing, error);
+  if (error) return false;
+  std::wstring command = quoteArgument(updater.wstring()) + L" --archive " + quoteArgument(archive.wstring()) + L" --root " + quoteArgument(root.wstring()) + L" --wait-pid " + std::to_wstring(GetCurrentProcessId()) + L" --version " + quoteArgument(version);
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  const BOOL created = CreateProcessW(updater.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, root.c_str(), &startup, &process);
+  if (!created) return false;
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return true;
+}
 void stopServer() {
   if (!g_childProcess) return;
   g_quitting.store(true);
@@ -245,6 +281,16 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
       g_url = *url;
       updateTrayReady();
       openFrontend();
+      return 0;
+    }
+    case kUpdateMessage: {
+      std::unique_ptr<std::wstring> update(reinterpret_cast<std::wstring*>(lParam));
+      g_quitting.store(true);
+      stopServer();
+      if (!launchUpdater(*update)) {
+        MessageBoxW(window, L"Unable to start the Lymage updater.", kWindowTitle, MB_OK | MB_ICONERROR);
+      }
+      PostMessageW(window, WM_CLOSE, 0, 0);
       return 0;
     }
     case kFailureMessage:

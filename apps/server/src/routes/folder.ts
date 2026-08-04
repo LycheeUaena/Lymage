@@ -3,6 +3,7 @@ import {
   AlbumImagesResponseSchema,
   ErrorSchema,
   FolderDetailSchema,
+  FolderFavoriteStatusSchema,
   FolderPageQuerySchema,
   FolderPageSchema,
   FolderParamsSchema,
@@ -10,6 +11,7 @@ import {
   FolderSearchResponseSchema,
   FolderSiblingListSchema,
   LibraryRootListSchema,
+  MediaFavoriteBodySchema,
   MediaPageSchema,
   type FolderPageQuery,
   type FolderSearchQuery,
@@ -105,6 +107,40 @@ export function registerFolderRoutes(fastify: FastifyInstance, folders: FolderSe
     },
     (request) => folders.getFolder((request.params as { id: number }).id),
   );
+
+  fastify.get(
+    '/folders/:id/favorite',
+    {
+      schema: {
+        tags: ['Folders'],
+        params: FolderParamsSchema,
+        response: { 200: FolderFavoriteStatusSchema, 404: ErrorSchema },
+      },
+    },
+    (request) => folders.getFavoriteStatus((request.params as { id: number }).id),
+  );
+
+  for (const method of ['PATCH', 'POST'] as const) {
+    fastify.route({
+      method,
+      url: '/folders/:id/favorite',
+      schema: {
+        tags: ['Folders'],
+        params: FolderParamsSchema,
+        body: MediaFavoriteBodySchema,
+        response: {
+          200: FolderFavoriteStatusSchema,
+          400: ErrorSchema,
+          404: ErrorSchema,
+        },
+      },
+      handler: (request) =>
+        folders.setFavorite(
+          (request.params as { id: number }).id,
+          (request.body as { isFavorite: boolean }).isFavorite,
+        ),
+    });
+  }
 
   fastify.get(
     '/folders/:id/siblings',

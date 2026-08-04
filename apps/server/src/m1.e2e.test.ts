@@ -413,8 +413,8 @@ describe('M1 end-to-end acceptance', () => {
         items: { id: number; filename: string; mediaType: 'image' | 'video' }[];
       }>();
       expect(mediaPage.items).toEqual([
-        expect.objectContaining({ filename: 'clip.mp4', mediaType: 'video' }),
         expect.objectContaining({ filename: 'cover.jpg', mediaType: 'image' }),
+        expect.objectContaining({ filename: 'clip.mp4', mediaType: 'video' }),
       ]);
       assertNoPrivatePaths(mediaPage, [libraryRoot, dataDir, trashRoot], rawTrashReason);
 

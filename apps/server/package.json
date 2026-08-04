@@ -1,6 +1,6 @@
 {
   "name": "@albumvault/server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "@albumvault/db": "workspace:*",
     "@fastify/swagger": "^9.4.0",
     "better-sqlite3": "^11.0.0",
+    "bonjour-service": "^1.4.4",
     "drizzle-orm": "^0.38.0",
     "fastify": "^5.2.0",
     "minimatch": "^10.0.0",

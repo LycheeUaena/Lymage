@@ -5,6 +5,7 @@ import {
   type LibraryInput,
   type LibraryPatch,
 } from '@albumvault/contracts';
+import { desc } from 'drizzle-orm';
 import { eq, ne, type AlbumVaultDatabase } from '@albumvault/db';
 import { album, library, libraryRoot } from '@albumvault/db/schema';
 import { isPathUnderRoot, normalizePath, validateRootPath, type PathFs } from './path.js';
@@ -300,13 +301,22 @@ export function createLibraryService(
     delete(id) {
       return Promise.resolve().then(() => {
         findRow(id);
-        const folderIds = db
-          .select({ id: album.id })
-          .from(album)
-          .where(eq(album.libraryId, id))
-          .all()
-          .map(({ id: folderId }) => folderId);
-        db.delete(library).where(eq(library.id, id)).run();
+        const folderIds = db.transaction((tx) => {
+          // album.parent_id is RESTRICT, so remove descendants before their
+          // parents instead of relying on the library-level cascade order.
+          const ids = tx
+            .select({ id: album.id })
+            .from(album)
+            .where(eq(album.libraryId, id))
+            .orderBy(desc(album.depth), desc(album.id))
+            .all()
+            .map(({ id: folderId }) => folderId);
+          for (const folderId of ids) {
+            tx.delete(album).where(eq(album.id, folderId)).run();
+          }
+          tx.delete(library).where(eq(library.id, id)).run();
+          return ids;
+        });
         options.cacheInvalidator?.invalidateLibrary(id, folderIds);
       });
     },

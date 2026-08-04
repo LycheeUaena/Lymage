@@ -14,7 +14,7 @@ describe('config', () => {
 
   it('should export a version string', () => {
     expect(typeof VERSION).toBe('string');
-    expect(VERSION).toBe('1.0.0');
+    expect(VERSION).toBe('1.0.1');
   });
 
   it('should return defaults when optional env vars are absent', () => {

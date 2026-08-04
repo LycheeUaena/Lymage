@@ -10,12 +10,14 @@ import {
 } from '@albumvault/db';
 import { buildServer } from './app.js';
 import { createDbStore, createThumbnailService } from './thumbnail.js';
+import { publishLanService, type LanDiscoveryPublisher } from './lan-discovery.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 
 export interface StartAlbumVaultServerOptions {
   config?: AppConfig;
   host?: string;
+  onUpdateApply?: (update: { archivePath: string; version: string }) => void;
   port?: number;
   webRoot?: string;
   migrationsDir?: string;
@@ -53,12 +55,20 @@ export async function startAlbumVaultServer(
   const lock = acquireLock(config.dataDir);
   let connection: DbConnection | null = null;
   let server: ReturnType<typeof buildServer> | null = null;
+  let lanDiscovery: LanDiscoveryPublisher | null = null;
   let closePromise: Promise<void> | null = null;
 
   const close = (): Promise<void> => {
     if (closePromise) return closePromise;
     closePromise = (async () => {
       try {
+        try {
+          await lanDiscovery?.close();
+        } catch {
+          // LAN discovery cleanup is best effort during shutdown.
+        } finally {
+          lanDiscovery = null;
+        }
         await server?.close();
       } finally {
         connection?.close();
@@ -73,7 +83,7 @@ export async function startAlbumVaultServer(
     connection = createConnection(config.dataDir);
     await backupDatabase(connection.raw, config.dataDir);
     runMigrations(connection.db, migrationsDir);
-    server = buildServer(config, connection, {}, { webRoot: options.webRoot });
+    server = buildServer(config, connection, { onUpdateApply: options.onUpdateApply }, { webRoot: options.webRoot });
 
     try {
       const thumbnailService = createThumbnailService(createDbStore(connection.db), config.dataDir);
@@ -86,7 +96,16 @@ export async function startAlbumVaultServer(
     }
 
     await server.listen({ port: config.port, host: config.host });
-    const url = serverUrl(server.server.address());
+    const address = server.server.address();
+    const url = serverUrl(address);
+    if (address && typeof address !== 'string') {
+      try {
+        lanDiscovery = publishLanService(address.port);
+        server.log.info({ port: address.port }, 'LAN service discovery published');
+      } catch (reason) {
+        server.log.warn({ err: reason }, 'Could not publish LAN service discovery');
+      }
+    }
     server.log.info({ url }, 'Server started');
     return { url, close };
   } catch (error) {

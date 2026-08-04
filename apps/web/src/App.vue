@@ -41,6 +41,10 @@
 
       <p v-if="!sidebarVisuallyCollapsed" class="nav-label">浏览</p>
       <nav class="nav-list">
+        <RouterLink class="nav-item" to="/favorites" @click="mobileNavOpen = false">
+          <span class="nav-icon" aria-hidden="true">♥</span>
+          <span v-if="!sidebarVisuallyCollapsed">收藏</span>
+        </RouterLink>
         <RouterLink class="nav-item" to="/browse" @click="mobileNavOpen = false">
           <span class="nav-icon">▦</span><span v-if="!sidebarVisuallyCollapsed">图库</span>
           <small v-if="!sidebarVisuallyCollapsed" class="nav-hint">总览</small>

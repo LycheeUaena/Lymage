@@ -28,7 +28,7 @@ export function createAuthService(db: AlbumVaultDatabase): AuthService {
   const configured = () => db.select().from(authCredential).where(eq(authCredential.id, 1)).get();
 
   const sessionFor = (request: FastifyRequest) => {
-    const token = readCookie(request.headers.cookie, SESSION_COOKIE);
+    const token = readAuthToken(request);
     if (!token) return undefined;
     const tokenHash = hashToken(token);
     const now = new Date();
@@ -83,7 +83,7 @@ export function createAuthService(db: AlbumVaultDatabase): AuthService {
       };
     },
     logout(request) {
-      const token = readCookie(request.headers.cookie, SESSION_COOKIE);
+      const token = readAuthToken(request);
       if (token) db.delete(authSession).where(eq(authSession.tokenHash, hashToken(token))).run();
     },
     async setCredentials(input) {
@@ -130,6 +130,15 @@ function readCookie(header: string | undefined, name: string): string | undefine
     return /^[a-f0-9]{64}$/i.test(value) ? value : undefined;
   }
   return undefined;
+}
+
+function readAuthToken(request: FastifyRequest): string | undefined {
+  const authorization = request.headers.authorization;
+  if (authorization?.startsWith('Bearer ')) {
+    const bearer = authorization.slice('Bearer '.length).trim();
+    if (/^[a-f0-9]{64}$/i.test(bearer)) return bearer;
+  }
+  return readCookie(request.headers.cookie, SESSION_COOKIE);
 }
 
 function safeTextEqual(left: string, right: string): boolean {

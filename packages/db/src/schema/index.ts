@@ -135,6 +135,7 @@ export const image = sqliteTable(
     status: text('status', { enum: ['active', 'missing', 'trashed', 'error'] })
       .notNull()
       .default('active'),
+    isFavorite: integer('is_favorite').notNull().default(0),
     sortKey: text('sort_key').notNull(),
     createdAt: text('created_at')
       .notNull()
@@ -148,6 +149,13 @@ export const image = sqliteTable(
     albumIdx: index('image_album_idx').on(t.albumId),
     statusIdx: index('image_status_idx').on(t.status),
     albumStatusIdx: index('image_album_status_idx').on(t.albumId, t.status),
+    favoriteIdx: index('image_favorite_idx').on(
+      t.isFavorite,
+      t.status,
+      t.mediaType,
+      t.updatedAt,
+      t.id,
+    ),
   }),
 );
 
